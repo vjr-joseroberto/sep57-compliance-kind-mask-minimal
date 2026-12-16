@@ -10,7 +10,7 @@ use crate::rwa::{
     compliance::{
         storage::{
             add_module_to, created, destroyed, get_modules_for_hook, is_module_registered,
-            remove_module_from, transferred,
+            remove_module_from, set_module_kind_mask, transferred,
         },
         AccountSnapshot, ComplianceHook, TransferKind, MAX_MODULES,
     },
@@ -470,5 +470,82 @@ fn created_panics_when_any_module_rejects() {
         // Both modules run; one rejection is enough to revert the mint.
         let odd_amount = 1001i128;
         created(&e, snapshot(&to), odd_amount, token_contract_address);
+    });
+}
+
+#[test]
+fn bench_compliance_forced_hook_all() {
+    let e = Env::default();
+    e.mock_all_auths();
+    let token = Address::generate(&e);
+    let compliance = e.register(MockContract, ());
+    let m1 = e.register(MockComplianceModule, ());
+    let m2 = e.register(MockComplianceModule, ());
+    let m3 = e.register(MockComplianceModule, ());
+    let m4 = e.register(MockComplianceModule, ());
+    let m5 = e.register(MockComplianceModule, ());
+    let from = Address::generate(&e);
+    let to = Address::generate(&e);
+    e.as_contract(&compliance, || {
+        bind_token(&e, &token);
+        add_module_to(&e, ComplianceHook::Transferred, m1);
+        add_module_to(&e, ComplianceHook::Transferred, m2);
+        add_module_to(&e, ComplianceHook::Transferred, m3);
+        add_module_to(&e, ComplianceHook::Transferred, m4);
+        add_module_to(&e, ComplianceHook::Transferred, m5);
+        e.cost_estimate().disable_resource_limits();
+        e.cost_estimate().budget().reset_unlimited();
+        transferred(&e, snapshot(&from), snapshot(&to), 1000, TransferKind::Forced, token);
+        std::println!("BENCH_HOOKMASK all5={}", e.cost_estimate().budget().cpu_instruction_cost());
+    });
+}
+
+#[test]
+fn bench_compliance_forced_hook() {
+    let e = Env::default();
+    e.mock_all_auths();
+    let token = Address::generate(&e);
+    let compliance = e.register(MockContract, ());
+    let m1 = e.register(MockComplianceModule, ());
+    let m2 = e.register(MockComplianceModule, ());
+    let m3 = e.register(MockComplianceModule, ());
+    let m4 = e.register(MockComplianceModule, ());
+    let m5 = e.register(MockComplianceModule, ());
+    let from = Address::generate(&e);
+    let to = Address::generate(&e);
+    e.as_contract(&compliance, || {
+        bind_token(&e, &token);
+        add_module_to(&e, ComplianceHook::Transferred, m1.clone());
+        add_module_to(&e, ComplianceHook::Transferred, m2.clone());
+        add_module_to(&e, ComplianceHook::Transferred, m3.clone());
+        add_module_to(&e, ComplianceHook::Transferred, m4.clone());
+        add_module_to(&e, ComplianceHook::Transferred, m5);
+        for m in [&m1, &m2, &m3, &m4] {
+            set_module_kind_mask(&e, ComplianceHook::Transferred, m, 0b10);
+        }
+        e.cost_estimate().disable_resource_limits();
+        e.cost_estimate().budget().reset_unlimited();
+        transferred(&e, snapshot(&from), snapshot(&to), 1000, TransferKind::Forced, token);
+        std::println!("BENCH_HOOKMASK forced5={}", e.cost_estimate().budget().cpu_instruction_cost());
+    });
+}
+
+#[test]
+fn kind_mask_skips_only_exempt_modules_for_forced() {
+    let e = Env::default();
+    e.mock_all_auths();
+    let token = Address::generate(&e);
+    let compliance = e.register(MockContract, ());
+    let m1 = e.register(MockComplianceModule, ());
+    let m2 = e.register(MockComplianceModule, ());
+    let from = Address::generate(&e);
+    let to = Address::generate(&e);
+    e.as_contract(&compliance, || {
+        bind_token(&e, &token);
+        add_module_to(&e, ComplianceHook::Transferred, m1.clone());
+        add_module_to(&e, ComplianceHook::Transferred, m2.clone());
+        set_module_kind_mask(&e, ComplianceHook::Transferred, &m1, 0b10);
+        set_module_kind_mask(&e, ComplianceHook::Transferred, &m2, 0b10);
+        transferred(&e, snapshot(&from), snapshot(&to), 1001, TransferKind::Forced, token);
     });
 }
